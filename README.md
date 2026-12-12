@@ -62,7 +62,7 @@ See [The sampling window](#the-sampling-window) to change it, and
 ## Quick start
 
 The library has two artifacts, published to Maven Central under the group
-`widen`:
+`com.widen`:
 
 - `jvm-threaddump-generator` builds the dump. It has no dependencies.
 - `jvm-threaddump-servlet` serves it. It needs `javax.servlet:javax.servlet-api`
@@ -71,7 +71,7 @@ The library has two artifacts, published to Maven Central under the group
 
 ```kotlin
 dependencies {
-    implementation("widen:jvm-threaddump-servlet:3.0.0")
+    implementation("com.widen:jvm-threaddump-servlet:3.0.0")
 }
 ```
 
@@ -598,6 +598,60 @@ downloads a missing JDK.
 
 Dependencies resolve from Maven Central, so building and testing need no
 credentials. The version lives in `gradle.properties`.
+
+`./gradlew publishToMavenLocal` installs both artifacts, with their sources and
+Javadoc JARs, in `~/.m2/repository`. It signs them when the signing properties
+in the next section are set, and requires them for a version without
+`-SNAPSHOT`.
+
+## Release
+
+A maintainer releases to Maven Central by hand through the
+[Central Portal](https://central.sonatype.com/), under the verified `com.widen`
+namespace. The upload needs four Gradle project properties: the Portal user
+token as `mavenCentralUsername` and `mavenCentralPassword`, and the
+ASCII-armored signing key and its passphrase as `signingInMemoryKey` and
+`signingInMemoryKeyPassword`.
+
+Widen keeps the token and the key in 1Password. drydock's `maven-central`
+profile reads them for each release and passes them to Gradle, so they never
+reach a file; see its
+[docs](https://github.com/Widen/dam-drydock-plugin/blob/main/docs/maven-central.md).
+Set it up once:
+
+```sh
+drydock profiles enable maven-central
+drydock update
+```
+
+Release a version:
+
+1. In a pull request, set `version` in `gradle.properties` to the release
+   version, such as `3.0.0`, and merge it.
+2. On an up-to-date `master` checkout, run the tests, then upload both
+   artifacts as one deployment. `maven-central-publish` runs
+   `./gradlew publishToMavenCentral` with the four properties set; without the
+   profile, set them yourself, for example as `ORG_GRADLE_PROJECT_` environment
+   variables, and run that task directly.
+
+   ```sh
+   ./gradlew check
+   maven-central-publish
+   ```
+
+3. Open [Deployments](https://central.sonatype.com/publishing/deployments) on
+   the Central Portal. When the deployment shows `VALIDATED`, select
+   **Publish**. Central makes the artifacts available 10 to 30 minutes later.
+   If validation fails, the deployment lists its errors. Select **Drop**, fix
+   the build, and upload again.
+4. Tag the release commit and push the tag:
+
+   ```sh
+   git tag v3.0.0
+   git push origin v3.0.0
+   ```
+
+5. In another pull request, set `version` to the next `-SNAPSHOT` version.
 
 ## License
 

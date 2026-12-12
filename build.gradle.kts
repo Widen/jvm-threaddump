@@ -1,23 +1,7 @@
-fun jfrogCredential(name: String): String? =
-    providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
-        ?: providers.gradleProperty(name).orNull?.takeIf { it.isNotBlank() }
+import com.vanniktech.maven.publish.MavenPublishBaseExtension
 
-val jfrogUser = jfrogCredential("ACQUIA_JFROG_USER")
-val jfrogToken = jfrogCredential("ACQUIA_JFROG_TOKEN")
-val missingJfrogCredentials = listOfNotNull(
-    "ACQUIA_JFROG_USER".takeIf { jfrogUser == null },
-    "ACQUIA_JFROG_TOKEN".takeIf { jfrogToken == null },
-)
-val hasJfrogCredentials = missingJfrogCredentials.isEmpty()
-
-fun MavenArtifactRepository.useJfrogCredentials() {
-    credentials {
-        username = jfrogUser
-        password = jfrogToken
-    }
-    authentication {
-        create<BasicAuthentication>("basic")
-    }
+plugins {
+    alias(libs.plugins.maven.publish) apply false
 }
 
 // Inside subprojects {}, the libs accessor would look up the subproject's catalog extension.
@@ -25,13 +9,13 @@ val catalog = libs
 
 subprojects {
     apply(plugin = "java-library")
-    apply(plugin = "maven-publish")
+    // Adds the sources and Javadoc JARs and the publishToMavenCentral task.
+    apply(plugin = "com.vanniktech.maven.publish")
 
     configure<JavaPluginExtension> {
         toolchain {
             languageVersion = JavaLanguageVersion.of(17)
         }
-        withSourcesJar()
     }
 
     // Compile on 17 for Java 8, so the JARs load on Java 8 and testOnJava8 can run the tests there.
@@ -39,16 +23,17 @@ subprojects {
         options.release = 8
     }
 
-    // With JFrog credentials, resolve through Acquia's proxy; without them, from Maven Central.
-    repositories {
-        if (hasJfrogCredentials) {
-            maven {
-                url = uri("https://jfrog.ais.acquia.io/artifactory/widen-java-virtual/")
-                useJfrogCredentials()
-            }
-        } else {
-            mavenCentral()
+    // Document the Java 8 API, and keep doclint's other checks without demanding a
+    // comment on every member.
+    tasks.withType<Javadoc>().configureEach {
+        (options as StandardJavadocDocletOptions).apply {
+            addStringOption("-release", "8")
+            addBooleanOption("Xdoclint:all,-missing", true)
         }
+    }
+
+    repositories {
+        mavenCentral()
     }
 
     dependencies {
@@ -81,34 +66,34 @@ subprojects {
         dependsOn(testOnJava8)
     }
 
-    configure<PublishingExtension> {
-        publications {
-            create<MavenPublication>("mavenJava") {
-                from(components["java"])
-            }
-        }
-        repositories {
-            maven {
-                name = "jfrog"
-                val isSnapshot = version.toString().endsWith("-SNAPSHOT")
-                val repository = if (isSnapshot) "libs-snapshots-local" else "libs-releases-local"
-                url = uri("https://jfrog.ais.acquia.io/artifactory/$repository")
-                // Gradle rejects half-set credentials before any task action runs, so set
-                // them only when both exist and let the check below name what is missing.
-                if (hasJfrogCredentials) {
-                    useJfrogCredentials()
+    configure<MavenPublishBaseExtension> {
+        // Uploads a deployment that a maintainer publishes on the Central Portal.
+        publishToMavenCentral()
+        // Signing is required for release versions and skipped for snapshots without a key.
+        signAllPublications()
+
+        pom {
+            name = project.name
+            description = provider { project.description }
+            url = "https://github.com/Widen/jvm-threaddump"
+            licenses {
+                license {
+                    name = "The Apache License, Version 2.0"
+                    url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                    distribution = "repo"
                 }
             }
-        }
-    }
-
-    tasks.withType<PublishToMavenRepository>().configureEach {
-        val missing = missingJfrogCredentials
-        doFirst {
-            if (repository.name == "jfrog" && missing.isNotEmpty()) {
-                throw GradleException(
-                    "Set ${missing.joinToString(" and ")} in the environment or in ~/.gradle/gradle.properties"
-                )
+            developers {
+                developer {
+                    id = "uriahcarpenter"
+                    name = "Uriah Carpenter"
+                    url = "https://github.com/uriahcarpenter"
+                }
+            }
+            scm {
+                url = "https://github.com/Widen/jvm-threaddump"
+                connection = "scm:git:https://github.com/Widen/jvm-threaddump.git"
+                developerConnection = "scm:git:ssh://git@github.com/Widen/jvm-threaddump.git"
             }
         }
     }

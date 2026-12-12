@@ -628,30 +628,35 @@ Release a version:
 
 1. In a pull request, set `version` in `gradle.properties` to the release
    version, such as `3.0.0`, and merge it.
-2. On an up-to-date `master` checkout, run the tests, then upload both
-   artifacts as one deployment. `maven-central-publish` runs
-   `./gradlew publishToMavenCentral` with the four properties set; without the
-   profile, set them yourself, for example as `ORG_GRADLE_PROJECT_` environment
-   variables, and run that task directly.
+2. Tag the merge commit and push the tag. Then open the pull request that sets
+   `version` to the next `-SNAPSHOT` version, so `master` holds a release
+   version only briefly and nothing merged later joins the release.
 
    ```sh
+   git fetch origin
+   git tag v3.0.0 origin/master
+   git push origin v3.0.0
+   ```
+
+3. Check out the tag, run the tests, and upload both artifacts as one
+   deployment. `maven-central-publish` runs `./gradlew publishToMavenCentral`
+   with the four properties set; without the profile, set them yourself, for
+   example as `ORG_GRADLE_PROJECT_` environment variables, and run that task
+   directly.
+
+   ```sh
+   git checkout v3.0.0
    ./gradlew check
    maven-central-publish
    ```
 
-3. Open [Deployments](https://central.sonatype.com/publishing/deployments) on
+4. Open [Deployments](https://central.sonatype.com/publishing/deployments) on
    the Central Portal. When the deployment shows `VALIDATED`, select
    **Publish**. Central makes the artifacts available 10 to 30 minutes later.
-   If validation fails, the deployment lists its errors. Select **Drop**, fix
-   the build, and upload again.
-4. Tag the release commit and push the tag:
-
-   ```sh
-   git tag v3.0.0
-   git push origin v3.0.0
-   ```
-
-5. In another pull request, set `version` to the next `-SNAPSHOT` version.
+   If validation fails, the deployment lists its errors. Select **Drop**, merge
+   a fix, move the tag to the fixed commit with `git tag -f` and
+   `git push --force origin v3.0.0`, and upload again. Central has published
+   nothing yet, so the version is still free.
 
 ## License
 

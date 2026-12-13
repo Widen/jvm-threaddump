@@ -98,7 +98,7 @@ import com.widen.util.td.JvmThreadDump;
 String dump = JvmThreadDump.create().generate();
 ```
 
-Three request parameters change one servlet dump:
+Four request parameters change one servlet dump:
 
 - `/td?window=5` samples for five seconds. The window is a whole number of
   seconds from 0 to 30, and `window=0` returns at once without sampling. Any
@@ -112,6 +112,10 @@ Three request parameters change one servlet dump:
   [Repeated stacks](#repeated-stacks)). Any other value, including a different
   case, gets status 400 with the body
   `group must be same-stack, neighbors, or none`.
+- `/td?profile=cpu` and `/td?profile=wall` return a short ranked profile of
+  where the threads spent the window instead of the dump (see
+  [Profiling](#profiling)). Any other value gets status 400 with the body
+  `profile must be cpu or wall`.
 
 ## Securing `/td`
 
@@ -333,6 +337,75 @@ is throttled at its limit.
 
 `CPU Limit` and `CPU Throttled` read the cgroup files themselves, so they work
 on any JVM.
+
+## Profiling
+
+A dump answers "what is each thread doing right now?" A profile answers "where
+did the time go during the window?" It samples every thread's stack every 20 ms,
+counts the stacks and their top frames, and returns a ranking of a few hundred
+tokens. It suits an AI agent or a person who investigates a slow or busy service
+and wants the answer before deciding whether to read the full dump.
+
+```java
+String profile = JvmThreadDump.create().profile(ProfileMode.CPU);
+```
+
+The servlet serves the same text at `/td?profile=cpu` or `/td?profile=wall`.
+
+The two modes count different threads. Both leave out the thread that generates
+the profile and every thread that `Stack Pile-up` treats as idle (see
+[The checks](#the-checks)), including the libraries
+`Builder.idleLibraryPrefixes` names.
+
+- `cpu` counts each `RUNNABLE` thread that is not in a selector, poll, or accept
+  wait. It approximates where CPU time goes.
+- `wall` counts every thread that is not idle. It adds threads that wait on I/O,
+  locks, or other threads while application code is on their stack.
+
+The output has one record per line and no column padding:
+
+```text
+profile: cpu window=5.0s interval=20ms ticks=248 samples=1312
+finding: Lock Pile-up: 43 threads wait on a lock held by "qtp-exec-12" (0x51, RUNNABLE)
+finding: Hot Threads: 2 threads used 50% or more of one core over the last 5.0s
+
+stacks: top 20 of 87, root first, percent of samples
+31.2% com.widen.api.AssetResource.get;com.widen.assets.AssetDao.find;org.postgresql.jdbc.PgPreparedStatement.executeQuery;sun.nio.ch.NioSocketImpl.read
+...
+
+self: top 15 of 140, percent of samples
+34.0% sun.nio.ch.NioSocketImpl.read
+...
+```
+
+- The header gives the mode, the time the window took, the interval, the ticks
+  taken, and the thread samples counted.
+- Each finding prints its title and first line. `findings: none` stands in for
+  them when no check flags anything.
+- `stacks` lists the 20 most sampled stacks. A stack prints root first as
+  `Class.method` frames joined with `;`, without line numbers, so one call path
+  counts as one stack. It holds the frames the [frame filter](#the-frame-filter)
+  keeps, or every frame with `Builder.allFrames(true)` or `frames=all`.
+- A stack prints at most its innermost 12 frames. A longer stack starts with
+  `...;` in place of the frames cut from the root end, and stacks that differ
+  only in the cut frames count as one.
+- `self` lists the 15 most sampled top frames.
+- Percentages are of the thread samples counted. Both lists sort by count, then
+  by text.
+- The profile prints no system properties, main arguments, custom values, host
+  details, or thread list.
+
+The profile samples during the dump's window. `profile` throws
+`IllegalStateException` for a zero window, because it leaves no time to sample.
+The servlet uses 5 seconds when `profile` is set and `window` is not, and
+answers `window=0` with status 400 and the body
+`profile needs a window of 1 to 30 seconds`. An interrupt during the window ends
+sampling early; the profile keeps the samples it took, its header ends with
+`interrupted`, and the thread's interrupt flag stays set.
+
+Each tick takes one thread dump, and so one safepoint, which pauses every
+thread for about a millisecond on a JVM with a few hundred threads. A 5-second
+profile takes 250 of them. `group` has no effect on a profile.
 
 ## The frame filter
 

@@ -16,11 +16,14 @@ import javax.servlet.http.HttpServletResponse;
  * A subclass customizes the dump by passing a configured {@link JvmThreadDump} to the constructor.
  * The optional request parameter {@code window} (whole seconds from 0 to 30) sets the sampling window,
  * {@code frames=all} prints every frame, and {@code group} ({@code same-stack}, {@code neighbors}, or {@code none})
- * sets the {@link ThreadGrouping}. A bad value gets status 400 and a plain-text explanation.
+ * sets the {@link ThreadGrouping}. {@code profile} ({@code cpu} or {@code wall}) serves
+ * {@link JvmThreadDump#profile(ProfileMode)} in place of the dump, with a window of 1 to 30 seconds that defaults to
+ * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation.
  */
 public class ThreadDumpServlet extends HttpServlet
 {
     private static final int MAX_WINDOW_SECONDS = 30;
+    private static final String DEFAULT_PROFILE_WINDOW_SECONDS = "5";
     private static final Pattern WINDOW_SECONDS = Pattern.compile("\\d{1,2}");
 
     private final JvmThreadDump dump;
@@ -41,16 +44,19 @@ public class ThreadDumpServlet extends HttpServlet
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        ProfileMode mode;
         JvmThreadDump requested;
         try {
-            requested = forRequest(dump, req.getParameter("window"), req.getParameter("frames"),
+            mode = parseProfile(req.getParameter("profile"));
+            String window = req.getParameter("window");
+            requested = forRequest(dump, mode == null ? window : profileWindow(window), req.getParameter("frames"),
                     req.getParameter("group"));
         } catch (IllegalArgumentException e) {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             respond(resp, e.getMessage());
             return;
         }
-        respond(resp, requested.generate());
+        respond(resp, mode == null ? requested.generate() : requested.profile(mode));
     }
 
     private static void respond(HttpServletResponse resp, String text) throws IOException {
@@ -92,6 +98,38 @@ public class ThreadDumpServlet extends HttpServlet
             builder.threadGrouping(parseGrouping(group));
         }
         return builder.build();
+    }
+
+    /**
+     * @return the mode named by {@code cpu} or {@code wall}, or null when {@code profile} is null
+     * @throws IllegalArgumentException with the response text for any other value
+     */
+    static ProfileMode parseProfile(String profile) {
+        if (profile == null) {
+            return null;
+        }
+        switch (profile) {
+            case "cpu":
+                return ProfileMode.CPU;
+            case "wall":
+                return ProfileMode.WALL;
+            default:
+                throw new IllegalArgumentException("profile must be cpu or wall");
+        }
+    }
+
+    /**
+     * @return {@code window} unchanged, or 5 seconds when it is null
+     * @throws IllegalArgumentException with the response text when the window is not allowed or is zero
+     */
+    static String profileWindow(String window) {
+        if (window == null) {
+            return DEFAULT_PROFILE_WINDOW_SECONDS;
+        }
+        if (parseWindowSeconds(window) == 0) {
+            throw new IllegalArgumentException("profile needs a window of 1 to " + MAX_WINDOW_SECONDS + " seconds");
+        }
+        return window;
     }
 
     private static ThreadGrouping parseGrouping(String group) {

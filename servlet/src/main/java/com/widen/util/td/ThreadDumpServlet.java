@@ -20,7 +20,8 @@ import javax.servlet.http.HttpServletResponse;
  * sets the {@link ThreadGrouping}. {@code profile} ({@code cpu} or {@code wall}) serves
  * {@link JvmThreadDump#profile(ProfileMode)} in place of the dump, with a window of 1 to 30 seconds that defaults to
  * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation. The web
- * application runs one profile at a time, so a profile request that arrives while another runs gets status 429.
+ * application runs one profile at a time, so a profile request that arrives while another runs gets status 429. A
+ * dump starts with an {@code Options:} line that lists these parameters; a profile and an error body do not.
  */
 public class ThreadDumpServlet extends HttpServlet
 {
@@ -28,6 +29,9 @@ public class ThreadDumpServlet extends HttpServlet
     private static final String DEFAULT_PROFILE_WINDOW_SECONDS = "5";
     private static final Pattern WINDOW_SECONDS = Pattern.compile("\\d{1,2}");
     private static final int SC_TOO_MANY_REQUESTS = 429;
+    /** The first line of a dump, so a reader can find the request parameters without the docs. */
+    private static final String OPTIONS =
+            "Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall";
 
     /**
      * One profile at a time across every servlet instance this class's class loader holds, which is one web
@@ -71,7 +75,7 @@ public class ThreadDumpServlet extends HttpServlet
             return;
         }
         if (mode == null) {
-            respond(resp, requested.generate());
+            respond(resp, OPTIONS + System.lineSeparator() + System.lineSeparator() + requested.generate());
             return;
         }
         if (!PROFILES.tryAcquire()) {

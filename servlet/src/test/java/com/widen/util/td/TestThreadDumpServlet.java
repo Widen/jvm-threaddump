@@ -65,6 +65,17 @@ public class TestThreadDumpServlet
     }
 
     @Test
+    void startsTheDumpWithALineOfTheRequestParameters() throws Exception {
+        String body = get(new ThreadDumpServlet(zeroWindowDump()));
+
+        String[] lines = body.split(System.lineSeparator(), 4);
+        assertThat(lines[0])
+                .isEqualTo("Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall");
+        assertThat(lines[1]).isEmpty();
+        assertThat(lines[2]).startsWith("              Findings: ");
+    }
+
+    @Test
     void servesThePlatformDumpByDefault() throws Exception {
         assertThat(get(new ThreadDumpServlet(), "0", null)).contains("Thread Count: ");
     }

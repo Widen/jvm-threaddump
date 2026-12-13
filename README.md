@@ -117,6 +117,13 @@ Four request parameters change one servlet dump:
   [Profiling](#profiling)). Any other value gets status 400 with the body
   `profile must be cpu or wall`.
 
+So that a reader need not remember them, every dump the servlet serves starts
+with a line that lists the parameters:
+
+```text
+Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall
+```
+
 ## Securing `/td`
 
 `ThreadDumpServlet` checks no credentials. Anyone who reaches the path gets the

@@ -7,6 +7,10 @@ if ((BASH_VERSINFO[0] < 5)); then
 fi
 set -euo pipefail
 IFS=$'\n\t'
+if [[ ${MISE_TASK_NAME:-} != release:version ]]; then
+  echo "error: run this through mise: mise run release:version VERSION" >&2
+  exit 1
+fi
 
 version=${usage_version:?}
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)(\.[0-9]+)?|-SNAPSHOT)?$ ]]; then

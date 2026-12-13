@@ -7,6 +7,10 @@ if ((BASH_VERSINFO[0] < 5)); then
 fi
 set -euo pipefail
 IFS=$'\n\t'
+if [[ ${MISE_TASK_NAME:-} != release:publish ]]; then
+  echo "error: run this through mise: mise run release:publish VERSION" >&2
+  exit 1
+fi
 
 version=${usage_version:?}
 tag="v$version"

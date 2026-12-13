@@ -32,16 +32,6 @@ subprojects {
         }
     }
 
-    // Release 2.x was published as widen:ARTIFACT. Declaring that capability makes Gradle
-    // report a conflict when a build has both groups, instead of loading both copies of
-    // com.widen.util.td. A declared capability replaces the implicit one, so declare both.
-    listOf("apiElements", "runtimeElements").forEach { name ->
-        configurations.named(name) {
-            outgoing.capability("${project.group}:${project.name}:${project.version}")
-            outgoing.capability("widen:${project.name}:${project.version}")
-        }
-    }
-
     repositories {
         mavenCentral()
     }

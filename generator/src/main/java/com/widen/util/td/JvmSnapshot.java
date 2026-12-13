@@ -108,6 +108,14 @@ final class JvmSnapshot
      * the interrupt flag stays set. The snapshot also counts as not sampled when no time passed.
      */
     static JvmSnapshot read(JvmSources jvm, Duration window) {
+        return read(jvm, window, jvm::pause);
+    }
+
+    /**
+     * Reads the JVM as {@link #read(JvmSources, Duration)} does, running {@code duringWindow} in place of the pause.
+     * The window's length is the time that elapses while the action runs.
+     */
+    static JvmSnapshot read(JvmSources jvm, Duration window, WindowAction duringWindow) {
         ThreadMXBean threadBean = jvm.threads();
         com.sun.management.ThreadMXBean sunThreadBean = SunManagement.threads(threadBean);
         OperatingSystemMXBean os = jvm.operatingSystem();
@@ -123,7 +131,7 @@ final class JvmSnapshot
             long startNanos = jvm.nanoTime();
             start = Reading.read(jvm, threadBean, cpuTimeAvailable, allocationAvailable ? sunThreadBean : null, sunOs);
             try {
-                jvm.pause(window);
+                duringWindow.during(window);
                 windowNanos = jvm.nanoTime() - startNanos;
             }
             catch (InterruptedException e) {
@@ -263,6 +271,18 @@ final class JvmSnapshot
             return end;
         }
         return before < 0 ? -1 : end - before;
+    }
+
+    /** What {@link #read(JvmSources, Duration, WindowAction)} runs between its start and end readings. */
+    @FunctionalInterface
+    interface WindowAction
+    {
+        /**
+         * Runs for about {@code window}.
+         *
+         * @throws InterruptedException when interrupted, which ends the window early
+         */
+        void during(Duration window) throws InterruptedException;
     }
 
     /** The counters the JVM reported at one end of the window. A dump that is not sampled takes one, for totals. */

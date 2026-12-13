@@ -4,10 +4,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.servlet.ServletOutputStream;
 import javax.servlet.http.HttpServletRequest;
@@ -59,6 +62,17 @@ public class TestThreadDumpServlet
 
         assertThat(body).contains("App: cheese", "Environment: test", "Region: us-east-1",
                 "Main Arguments: --app cheese");
+    }
+
+    @Test
+    void startsTheDumpWithALineOfTheRequestParameters() throws Exception {
+        String body = get(new ThreadDumpServlet(zeroWindowDump()));
+
+        String[] lines = body.split(System.lineSeparator(), 4);
+        assertThat(lines[0])
+                .isEqualTo("Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall");
+        assertThat(lines[1]).isEmpty();
+        assertThat(lines[2]).startsWith("              Findings: ");
     }
 
     @Test
@@ -124,6 +138,77 @@ public class TestThreadDumpServlet
                 .hasMessage("group must be same-stack, neighbors, or none");
     }
 
+    @ParameterizedTest
+    @CsvSource({"cpu, CPU", "wall, WALL", ","})
+    void parsesTheProfileMode(String profile, ProfileMode expected) {
+        assertThat(ThreadDumpServlet.parseProfile(profile)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CPU", "fast", ""})
+    void rejectsAnUnknownProfile(String profile) {
+        assertThatThrownBy(() -> ThreadDumpServlet.parseProfile(profile))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("profile must be cpu or wall");
+    }
+
+    @ParameterizedTest
+    @CsvSource({", 5", "1, 1", "30, 30"})
+    void picksTheProfileWindow(String window, String expected) {
+        assertThat(ThreadDumpServlet.profileWindow(window)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "31", "abc"})
+    void rejectsAProfileWindowOutsideOneToThirty(String window) {
+        assertThatThrownBy(() -> ThreadDumpServlet.profileWindow(window))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("profile needs a window of 1 to 30 seconds");
+    }
+
+    @Test
+    void servesAProfileWhateverTheGroupAndReleasesItsPermitBeforeWriting() throws Exception {
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        ByteArrayOutputStream written = new ByteArrayOutputStream();
+        List<Integer> permitsWhileWriting = new ArrayList<>();
+        when(response.getOutputStream()).thenReturn(new ServletOutputStream()
+        {
+            @Override
+            public void write(int b) {
+                permitsWhileWriting.add(ThreadDumpServlet.PROFILES.availablePermits());
+                written.write(b);
+            }
+        });
+
+        new ThreadDumpServlet().doGet(requestWith("1", null, "bogus", "wall"), response);
+
+        assertThat(new String(written.toByteArray(), StandardCharsets.UTF_8))
+                .startsWith("profile: wall window=1.0s interval=20ms");
+        verify(response).setContentType("text/plain; charset=UTF-8");
+        assertThat(permitsWhileWriting).containsOnly(1);
+        assertThat(ThreadDumpServlet.PROFILES.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void answers429ToAProfileWhileAnotherRunsButStillServesDumps() throws Exception {
+        ThreadDumpServlet servlet = new ThreadDumpServlet(zeroWindowDump());
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        ByteArrayOutputStream written = respondInto(response);
+
+        assertThat(ThreadDumpServlet.PROFILES.tryAcquire(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            servlet.doGet(requestWith("1", null, null, "cpu"), response);
+
+            assertThat(get(servlet, "0", null)).contains("Thread Count: ");
+        }
+        finally {
+            ThreadDumpServlet.PROFILES.release();
+        }
+        verify(response).setStatus(429);
+        assertThat(new String(written.toByteArray(), StandardCharsets.UTF_8))
+                .isEqualTo("a profile is already running; try again when it ends");
+    }
+
     @Test
     void servesTheRequestedDump() throws Exception {
         ThreadDumpServlet servlet = new ThreadDumpServlet(JvmThreadDump.builder().build());
@@ -133,13 +218,16 @@ public class TestThreadDumpServlet
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "31||window must be a whole number of seconds from 0 to 30",
-            "|all|group must be same-stack, neighbors, or none"})
-    void answers400WithTheMessageForABadParameter(String window, String group, String message) throws Exception {
+            "31|||window must be a whole number of seconds from 0 to 30",
+            "|all||group must be same-stack, neighbors, or none",
+            "||fast|profile must be cpu or wall",
+            "0||cpu|profile needs a window of 1 to 30 seconds"})
+    void answers400WithTheMessageForABadParameter(String window, String group, String profile, String message)
+            throws Exception {
         HttpServletResponse response = mock(HttpServletResponse.class);
         ByteArrayOutputStream written = respondInto(response);
 
-        new ThreadDumpServlet(zeroWindowDump()).doGet(requestWith(window, null, group), response);
+        new ThreadDumpServlet(zeroWindowDump()).doGet(requestWith(window, null, group, profile), response);
 
         verify(response).setStatus(400);
         verify(response).setContentType("text/plain; charset=UTF-8");
@@ -160,7 +248,7 @@ public class TestThreadDumpServlet
                 JvmThreadDump.builder().jvmSources(failing).sampleWindow(Duration.ZERO).build());
         HttpServletResponse response = mock(HttpServletResponse.class);
 
-        assertThatThrownBy(() -> servlet.doGet(requestWith(null, null, null), response))
+        assertThatThrownBy(() -> servlet.doGet(requestWith(null, null, null, null), response))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("internal defect");
         verify(response, never()).setStatus(400);
@@ -170,11 +258,12 @@ public class TestThreadDumpServlet
         return JvmThreadDump.builder().sampleWindow(Duration.ZERO).build();
     }
 
-    private static HttpServletRequest requestWith(String window, String frames, String group) {
+    private static HttpServletRequest requestWith(String window, String frames, String group, String profile) {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getParameter("window")).thenReturn(window);
         when(request.getParameter("frames")).thenReturn(frames);
         when(request.getParameter("group")).thenReturn(group);
+        when(request.getParameter("profile")).thenReturn(profile);
         return request;
     }
 
@@ -186,7 +275,7 @@ public class TestThreadDumpServlet
         HttpServletResponse response = mock(HttpServletResponse.class);
         ByteArrayOutputStream written = respondInto(response);
 
-        servlet.doGet(requestWith(window, frames, null), response);
+        servlet.doGet(requestWith(window, frames, null, null), response);
 
         return new String(written.toByteArray(), StandardCharsets.UTF_8);
     }

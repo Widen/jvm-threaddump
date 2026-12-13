@@ -99,6 +99,32 @@ public final class JvmThreadDump
     }
 
     /**
+     * Samples every thread's stack every 20 ms during the sample window and returns a short ranked profile: a header,
+     * one line per finding, the 20 most sampled stacks, and the 15 most sampled top frames. A stack prints root first
+     * as {@code Class.method} frames, at most its innermost 12, filtered as the dump filters them unless
+     * {@link Builder#allFrames(boolean)} is set. The profile leaves out the system properties, main arguments, custom
+     * values, host details, and thread list that {@link #generate()} prints.
+     *
+     * <p>The call blocks for the sample window. An interrupt during the window ends sampling early, leaves the
+     * thread's interrupt flag set, and returns the samples taken with a header that ends in {@code interrupted}. A
+     * thread that is already interrupted skips the window and gets a profile with no samples, also marked
+     * {@code interrupted}.
+     *
+     * @throws NullPointerException if the mode is null
+     * @throws IllegalStateException if the sample window is zero, which leaves no time to sample
+     */
+    public String profile(ProfileMode mode) {
+        Objects.requireNonNull(mode, "mode");
+        if (sampleWindow.isZero()) {
+            throw new IllegalStateException("profile needs a sample window above zero");
+        }
+        StackSampler sampler = new StackSampler(mode, new IdleRule(idleLibraryPrefixes), allFrames);
+        JvmSnapshot snapshot = JvmSnapshot.read(jvm, sampleWindow, window -> sampler.sample(jvm, window));
+        Findings findings = Findings.run(snapshot, checks);
+        return ProfileReport.render(sampler, findings, Thread.currentThread().isInterrupted());
+    }
+
+    /**
      * Configures a {@link JvmThreadDump}. A builder is not thread-safe.
      */
     public static final class Builder
@@ -139,7 +165,8 @@ public final class JvmThreadDump
 
         /**
          * Sets how long {@link JvmThreadDump#generate()} waits between its two readings of CPU time, allocation, and
-         * garbage collection. Zero skips the wait and the figures that depend on it. The default is one second.
+         * garbage collection, and how long {@link JvmThreadDump#profile(ProfileMode)} samples. Zero skips the wait and
+         * the figures that depend on it, and makes {@code profile} throw. The default is one second.
          *
          * @throws NullPointerException if the window is null
          * @throws IllegalArgumentException if the window is negative
@@ -166,9 +193,9 @@ public final class JvmThreadDump
 
         /**
          * Sets package prefixes of server and pool libraries, such as {@code org.quartz.}, that the Stack Pile-up
-         * check treats like the ones it already knows: a waiting thread whose stack holds only frames of the JDK and
-         * of these libraries is idle, and the check leaves it out. A prefix matches every class whose name starts
-         * with it, so end it with a dot. The default is an empty list.
+         * check and {@link JvmThreadDump#profile(ProfileMode)} treat like the ones they already know: a waiting thread
+         * whose stack holds only frames of the JDK and of these libraries is idle, and both leave it out. A prefix
+         * matches every class whose name starts with it, so end it with a dot. The default is an empty list.
          *
          * @throws NullPointerException if the list is null
          */

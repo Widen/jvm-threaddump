@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
 import javax.servlet.ServletException;
@@ -16,12 +17,28 @@ import javax.servlet.http.HttpServletResponse;
  * A subclass customizes the dump by passing a configured {@link JvmThreadDump} to the constructor.
  * The optional request parameter {@code window} (whole seconds from 0 to 30) sets the sampling window,
  * {@code frames=all} prints every frame, and {@code group} ({@code same-stack}, {@code neighbors}, or {@code none})
- * sets the {@link ThreadGrouping}. A bad value gets status 400 and a plain-text explanation.
+ * sets the {@link ThreadGrouping}. {@code profile} ({@code cpu} or {@code wall}) serves
+ * {@link JvmThreadDump#profile(ProfileMode)} in place of the dump, with a window of 1 to 30 seconds that defaults to
+ * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation. The web
+ * application runs one profile at a time, so a profile request that arrives while another runs gets status 429. A
+ * dump starts with an {@code Options:} line that lists these parameters; a profile and an error body do not.
  */
 public class ThreadDumpServlet extends HttpServlet
 {
     private static final int MAX_WINDOW_SECONDS = 30;
+    private static final String DEFAULT_PROFILE_WINDOW_SECONDS = "5";
     private static final Pattern WINDOW_SECONDS = Pattern.compile("\\d{1,2}");
+    private static final int SC_TOO_MANY_REQUESTS = 429;
+    /** The first line of a dump, so a reader can find the request parameters without the docs. */
+    private static final String OPTIONS =
+            "Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall";
+
+    /**
+     * One profile at a time across every servlet instance this class's class loader holds, which is one web
+     * application when the jar sits in {@code WEB-INF/lib}: concurrent profiles would count each other's sampling
+     * threads and add up their safepoints. A permit is held only while sampling, not while the response is written.
+     */
+    static final Semaphore PROFILES = new Semaphore(1);
 
     private final JvmThreadDump dump;
 
@@ -41,16 +58,38 @@ public class ThreadDumpServlet extends HttpServlet
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        ProfileMode mode;
         JvmThreadDump requested;
         try {
-            requested = forRequest(dump, req.getParameter("window"), req.getParameter("frames"),
-                    req.getParameter("group"));
+            mode = parseProfile(req.getParameter("profile"));
+            if (mode == null) {
+                requested = forRequest(dump, req.getParameter("window"), req.getParameter("frames"),
+                        req.getParameter("group"));
+            } else {
+                requested = forRequest(dump, profileWindow(req.getParameter("window")), req.getParameter("frames"),
+                        null);
+            }
         } catch (IllegalArgumentException e) {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             respond(resp, e.getMessage());
             return;
         }
-        respond(resp, requested.generate());
+        if (mode == null) {
+            respond(resp, OPTIONS + System.lineSeparator() + System.lineSeparator() + requested.generate());
+            return;
+        }
+        if (!PROFILES.tryAcquire()) {
+            resp.setStatus(SC_TOO_MANY_REQUESTS);
+            respond(resp, "a profile is already running; try again when it ends");
+            return;
+        }
+        String profile;
+        try {
+            profile = requested.profile(mode);
+        } finally {
+            PROFILES.release();
+        }
+        respond(resp, profile);
     }
 
     private static void respond(HttpServletResponse resp, String text) throws IOException {
@@ -92,6 +131,41 @@ public class ThreadDumpServlet extends HttpServlet
             builder.threadGrouping(parseGrouping(group));
         }
         return builder.build();
+    }
+
+    /**
+     * @return the mode named by {@code cpu} or {@code wall}, or null when {@code profile} is null
+     * @throws IllegalArgumentException with the response text for any other value
+     */
+    static ProfileMode parseProfile(String profile) {
+        if (profile == null) {
+            return null;
+        }
+        switch (profile) {
+            case "cpu":
+                return ProfileMode.CPU;
+            case "wall":
+                return ProfileMode.WALL;
+            default:
+                throw new IllegalArgumentException("profile must be cpu or wall");
+        }
+    }
+
+    /**
+     * @return {@code window} unchanged, or 5 seconds when it is null
+     * @throws IllegalArgumentException with the response text when the window is not 1 to 30 seconds
+     */
+    static String profileWindow(String window) {
+        if (window == null) {
+            return DEFAULT_PROFILE_WINDOW_SECONDS;
+        }
+        if (WINDOW_SECONDS.matcher(window).matches()) {
+            int seconds = Integer.parseInt(window);
+            if (seconds >= 1 && seconds <= MAX_WINDOW_SECONDS) {
+                return window;
+            }
+        }
+        throw new IllegalArgumentException("profile needs a window of 1 to " + MAX_WINDOW_SECONDS + " seconds");
     }
 
     private static ThreadGrouping parseGrouping(String group) {

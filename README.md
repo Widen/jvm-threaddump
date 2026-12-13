@@ -98,7 +98,7 @@ import com.widen.util.td.JvmThreadDump;
 String dump = JvmThreadDump.create().generate();
 ```
 
-Three request parameters change one servlet dump:
+Four request parameters change one servlet dump:
 
 - `/td?window=5` samples for five seconds. The window is a whole number of
   seconds from 0 to 30, and `window=0` returns at once without sampling. Any
@@ -112,6 +112,17 @@ Three request parameters change one servlet dump:
   [Repeated stacks](#repeated-stacks)). Any other value, including a different
   case, gets status 400 with the body
   `group must be same-stack, neighbors, or none`.
+- `/td?profile=cpu` and `/td?profile=wall` return a short ranked profile of
+  where the threads spent the window instead of the dump (see
+  [Profiling](#profiling)). Any other value gets status 400 with the body
+  `profile must be cpu or wall`.
+
+So that a reader need not remember them, every dump the servlet serves starts
+with a line that lists the parameters:
+
+```text
+Options: ?window=0-30 &frames=all &group=same-stack|neighbors|none &profile=cpu|wall
+```
 
 ## Securing `/td`
 
@@ -280,7 +291,8 @@ something on every dump teaches people to skip it:
   `CPUQuota`, gets no `CPU Limit` line and no check.
 - **Hot Threads** lists up to five threads, highest first, with the top three
   frames of each stack. A thread that started during the window counts its
-  whole CPU time as the window's.
+  whole CPU time as the window's. The thread that generates the dump or profile
+  is left out.
 - **Top allocators** under `Heap Full` and `GC Overhead` list up to three
   threads that allocated 1 MB per second or more during the window. They appear
   only when the dump sampled a window and the JVM supports per-thread
@@ -333,6 +345,88 @@ is throttled at its limit.
 
 `CPU Limit` and `CPU Throttled` read the cgroup files themselves, so they work
 on any JVM.
+
+## Profiling
+
+A dump answers "what is each thread doing right now?" A profile answers "where
+did the time go during the window?" It samples every thread's stack every 20 ms,
+counts the stacks and their top frames, and returns a ranking of a few hundred
+tokens. It suits an AI agent or a person who investigates a slow or busy service
+and wants the answer before deciding whether to read the full dump.
+
+```java
+String profile = JvmThreadDump.create().profile(ProfileMode.CPU);
+```
+
+The servlet serves the same text at `/td?profile=cpu` or `/td?profile=wall`.
+
+The two modes count different threads. Both leave out the thread that generates
+the profile and every thread that `Stack Pile-up` treats as idle (see
+[The checks](#the-checks)), including the libraries
+`Builder.idleLibraryPrefixes` names.
+
+- `cpu` counts each `RUNNABLE` thread that is not in a selector, poll, or accept
+  wait. It approximates where CPU time goes. A thread blocked in a socket or
+  file read, such as `sun.nio.ch.NioSocketImpl.read`, also reports `RUNNABLE`,
+  so it counts too.
+- `wall` counts every thread that is not idle. It adds threads that wait on I/O,
+  locks, or other threads while application code is on their stack.
+
+The output has one record per line and no column padding:
+
+```text
+profile: cpu window=5.0s interval=20ms ticks=248 samples=1312
+finding: Lock Pile-up: 43 threads wait on a lock held by "qtp-exec-12" (0x51, RUNNABLE)
+finding: Hot Threads: 2 threads used 50% or more of one core over the last 5.0s
+
+stacks: top 20 of 87, root first, percent of samples
+31.2% com.widen.api.AssetResource.get;com.widen.assets.AssetDao.find;org.postgresql.jdbc.PgPreparedStatement.executeQuery;sun.nio.ch.NioSocketImpl.read
+...
+
+self: top 15 of 140, percent of samples
+34.0% sun.nio.ch.NioSocketImpl.read
+...
+```
+
+- The header gives the mode, the window length, the interval, the tick count,
+  and the thread sample count.
+- Each finding prints its title and first line. When no check flags anything,
+  `findings: none` replaces them.
+- `stacks` lists the 20 most sampled stacks. A stack prints root first as
+  `Class.method` frames joined with `;` and omits line numbers, so one call path
+  counts as one stack. It holds the frames the [frame filter](#the-frame-filter)
+  keeps; with `Builder.allFrames(true)` or `frames=all`, it holds every frame.
+- A stack prints at most its innermost 12 frames. A longer stack starts with
+  `...;` in place of the frames cut from the root end, and stacks that differ
+  only in the cut frames count as one.
+- `self` lists the 15 most sampled top frames.
+- Each percentage is a share of the thread samples counted. Both lists sort by
+  count, then by text.
+- The profile omits system properties, main arguments, custom values, host
+  details, and the thread list.
+
+The profile samples during the dump's window. `profile` throws
+`IllegalStateException` for a zero window, which leaves no time to sample.
+The servlet uses 5 seconds when `profile` is set and `window` is not, and
+answers a window outside 1 to 30 seconds, including `window=0`, with
+status 400 and the body `profile needs a window of 1 to 30 seconds`. An
+interrupt during the window ends sampling early. The profile keeps the samples
+it took and ends its header with `interrupted`, and the thread's interrupt flag
+stays set. A thread that is already interrupted skips the window and gets a
+profile with no samples, also marked `interrupted`.
+
+Each tick takes one thread dump, which costs one safepoint. A safepoint pauses
+every thread for about a millisecond on a JVM with a few hundred threads. The
+sampler pauses 20 ms after each tick, so a 5-second profile takes at most 250
+safepoints, and fewer when each dump takes long. A profile ignores `group`.
+
+The servlet runs one profile at a time in each web application, because two
+profiles would count each other's sampling threads and double the safepoints. A
+profile request that arrives while another runs gets status 429 with the body
+`a profile is already running; try again when it ends`. Two web applications
+that each bundle the servlet jar, and code that calls `profile` directly, are
+not limited. Dumps are not limited either, so a sampled dump that runs during a
+`wall` profile shows its request thread in the profile.
 
 ## The frame filter
 

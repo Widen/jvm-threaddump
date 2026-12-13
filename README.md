@@ -378,34 +378,34 @@ self: top 15 of 140, percent of samples
 ...
 ```
 
-- The header gives the mode, the time the window took, the interval, the ticks
-  taken, and the thread samples counted.
-- Each finding prints its title and first line. `findings: none` stands in for
-  them when no check flags anything.
+- The header gives the mode, the window length, the interval, the tick count,
+  and the thread sample count.
+- Each finding prints its title and first line. When no check flags anything,
+  `findings: none` replaces them.
 - `stacks` lists the 20 most sampled stacks. A stack prints root first as
-  `Class.method` frames joined with `;`, without line numbers, so one call path
+  `Class.method` frames joined with `;` and omits line numbers, so one call path
   counts as one stack. It holds the frames the [frame filter](#the-frame-filter)
-  keeps, or every frame with `Builder.allFrames(true)` or `frames=all`.
+  keeps; with `Builder.allFrames(true)` or `frames=all`, it holds every frame.
 - A stack prints at most its innermost 12 frames. A longer stack starts with
   `...;` in place of the frames cut from the root end, and stacks that differ
   only in the cut frames count as one.
 - `self` lists the 15 most sampled top frames.
-- Percentages are of the thread samples counted. Both lists sort by count, then
-  by text.
-- The profile prints no system properties, main arguments, custom values, host
-  details, or thread list.
+- Each percentage is a share of the thread samples counted. Both lists sort by
+  count, then by text.
+- The profile omits system properties, main arguments, custom values, host
+  details, and the thread list.
 
 The profile samples during the dump's window. `profile` throws
-`IllegalStateException` for a zero window, because it leaves no time to sample.
+`IllegalStateException` for a zero window, which leaves no time to sample.
 The servlet uses 5 seconds when `profile` is set and `window` is not, and
 answers `window=0` with status 400 and the body
 `profile needs a window of 1 to 30 seconds`. An interrupt during the window ends
-sampling early; the profile keeps the samples it took, its header ends with
+sampling early. The profile keeps the samples it took and ends its header with
 `interrupted`, and the thread's interrupt flag stays set.
 
-Each tick takes one thread dump, and so one safepoint, which pauses every
-thread for about a millisecond on a JVM with a few hundred threads. A 5-second
-profile takes 250 of them. `group` has no effect on a profile.
+Each tick takes one thread dump, which costs one safepoint. A safepoint pauses
+every thread for about a millisecond on a JVM with a few hundred threads. A
+5-second profile takes 250 safepoints. A profile ignores `group`.
 
 ## The frame filter
 

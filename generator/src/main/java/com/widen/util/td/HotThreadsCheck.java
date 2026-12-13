@@ -7,7 +7,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Flags threads that kept a core busy during the sampling window, and shows where each one is now.
+ * Flags threads that kept a core busy during the sampling window, and shows where each one is now. The thread
+ * generating the dump or profile is left out, so a profile's own sampling never flags.
  */
 final class HotThreadsCheck implements Check
 {
@@ -25,7 +26,7 @@ final class HotThreadsCheck implements Check
     public List<Finding> findings(JvmSnapshot snapshot) {
         List<ThreadSnapshot> hot = new ArrayList<>();
         for (ThreadSnapshot thread : snapshot.threads) {
-            if (thread.windowCpuNanos >= 0
+            if (thread.id() != snapshot.generatingThreadId && thread.windowCpuNanos >= 0
                     && thread.windowCpuNanos * 100 >= MIN_PERCENT_OF_CORE * snapshot.windowNanos) {
                 hot.add(thread);
             }

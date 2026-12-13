@@ -27,14 +27,14 @@ public class TestHotThreadsCheck
     @Test
     void listsThreadsThatUsedHalfACore() {
         FakeJvm jvm = jvmWithCpuTime();
-        jvm.addBusyThread("a", 1, 900 * MS,
+        jvm.addBusyThread("a", 101, 900 * MS,
                 FakeThreads.frame("com.example.A", "spin"),
                 FakeThreads.frame("$A_1a", "spin"),
                 FakeThreads.frame("com.example.A", "run"),
                 FakeThreads.frame("com.example.A", "loop"),
                 FakeThreads.frame("com.example.Main", "main"));
-        jvm.addBusyThread("b", 2, 500 * MS);
-        jvm.addBusyThread("c", 3, 499 * MS);
+        jvm.addBusyThread("b", 102, 500 * MS);
+        jvm.addBusyThread("c", 103, 499 * MS);
 
         List<Finding> findings = findingsOf(jvm);
 
@@ -42,18 +42,18 @@ public class TestHotThreadsCheck
         assertThat(findings.get(0).title).isEqualTo("Hot Threads");
         assertThat(findings.get(0).lines).containsExactly(
                 "2 threads used 50% or more of one core over the last 1.0s",
-                "\"a\" (0x1) 90% of one core",
+                "\"a\" (0x65) 90% of one core",
                 "    com.example.A.spin(A.java:1)",
                 "    com.example.A.run(A.java:1)",
                 "    com.example.A.loop(A.java:1)",
-                "\"b\" (0x2) 50% of one core");
-        assertThat(findings.get(0).marks).containsExactly("thread:1", "thread:2");
+                "\"b\" (0x66) 50% of one core");
+        assertThat(findings.get(0).marks).containsExactly("thread:101", "thread:102");
     }
 
     @Test
     void countsOneThreadInTheSingular() {
         FakeJvm jvm = jvmWithCpuTime();
-        jvm.addBusyThread("a", 1, 600 * MS);
+        jvm.addBusyThread("a", 101, 600 * MS);
 
         assertThat(findingsOf(jvm).get(0).lines.get(0))
                 .isEqualTo("1 thread used 50% or more of one core over the last 1.0s");
@@ -82,19 +82,27 @@ public class TestHotThreadsCheck
     @Test
     void leavesOutAThreadWithoutAWindowReading() {
         FakeJvm jvm = jvmWithCpuTime();
-        jvm.addBusyThread("a", 1, 600 * MS);
-        jvm.addThread("ended", 2, Thread.State.RUNNABLE);
-        when(jvm.threads.getThreadCpuTime(2)).thenReturn(0L, -1L);
+        jvm.addBusyThread("a", 101, 600 * MS);
+        jvm.addThread("ended", 102, Thread.State.RUNNABLE);
+        when(jvm.threads.getThreadCpuTime(102)).thenReturn(0L, -1L);
 
         assertThat(findingsOf(jvm).get(0).lines).containsExactly(
                 "1 thread used 50% or more of one core over the last 1.0s",
-                "\"a\" (0x1) 60% of one core");
+                "\"a\" (0x65) 60% of one core");
+    }
+
+    @Test
+    void leavesOutTheGeneratingThread() {
+        FakeJvm jvm = jvmWithCpuTime();
+        jvm.addBusyThread("profiler", Thread.currentThread().getId(), 900 * MS);
+
+        assertThat(findingsOf(jvm)).isEmpty();
     }
 
     @Test
     void flagsNothingWhenNoThreadIsBusy() {
         FakeJvm jvm = jvmWithCpuTime();
-        jvm.addBusyThread("a", 1, 499 * MS);
+        jvm.addBusyThread("a", 101, 499 * MS);
 
         assertThat(findingsOf(jvm)).isEmpty();
     }

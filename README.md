@@ -284,7 +284,8 @@ something on every dump teaches people to skip it:
   `CPUQuota`, gets no `CPU Limit` line and no check.
 - **Hot Threads** lists up to five threads, highest first, with the top three
   frames of each stack. A thread that started during the window counts its
-  whole CPU time as the window's.
+  whole CPU time as the window's. The thread that generates the dump or profile
+  is left out.
 - **Top allocators** under `Heap Full` and `GC Overhead` list up to three
   threads that allocated 1 MB per second or more during the window. They appear
   only when the dump sampled a window and the JVM supports per-thread
@@ -358,7 +359,9 @@ the profile and every thread that `Stack Pile-up` treats as idle (see
 `Builder.idleLibraryPrefixes` names.
 
 - `cpu` counts each `RUNNABLE` thread that is not in a selector, poll, or accept
-  wait. It approximates where CPU time goes.
+  wait. It approximates where CPU time goes. A thread blocked in a socket or
+  file read, such as `sun.nio.ch.NioSocketImpl.read`, also reports `RUNNABLE`,
+  so it counts too.
 - `wall` counts every thread that is not idle. It adds threads that wait on I/O,
   locks, or other threads while application code is on their stack.
 
@@ -398,14 +401,17 @@ self: top 15 of 140, percent of samples
 The profile samples during the dump's window. `profile` throws
 `IllegalStateException` for a zero window, which leaves no time to sample.
 The servlet uses 5 seconds when `profile` is set and `window` is not, and
-answers `window=0` with status 400 and the body
-`profile needs a window of 1 to 30 seconds`. An interrupt during the window ends
-sampling early. The profile keeps the samples it took and ends its header with
-`interrupted`, and the thread's interrupt flag stays set.
+answers a window outside 1 to 30 seconds, including `window=0`, with
+status 400 and the body `profile needs a window of 1 to 30 seconds`. An
+interrupt during the window ends sampling early. The profile keeps the samples
+it took and ends its header with `interrupted`, and the thread's interrupt flag
+stays set. A thread that is already interrupted skips the window and gets a
+profile with no samples, also marked `interrupted`.
 
 Each tick takes one thread dump, which costs one safepoint. A safepoint pauses
-every thread for about a millisecond on a JVM with a few hundred threads. A
-5-second profile takes 250 safepoints. A profile ignores `group`.
+every thread for about a millisecond on a JVM with a few hundred threads. The
+sampler pauses 20 ms after each tick, so a 5-second profile takes at most 250
+safepoints, and fewer when each dump takes long. A profile ignores `group`.
 
 ## The frame filter
 

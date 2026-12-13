@@ -99,6 +99,22 @@ public class TestProfile
     }
 
     @Test
+    void returnsAnEmptyProfileForAThreadThatIsAlreadyInterrupted() {
+        FakeJvm jvm = new FakeJvm();
+        jvm.addThread("worker", 101, Thread.State.RUNNABLE, frame("com.example.A", "run"));
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(lines(profile(jvm, ProfileMode.CPU)).get(0))
+                    .isEqualTo("profile: cpu window=0.0s interval=20ms ticks=0 samples=0 interrupted");
+            assertThat(jvm.pauses).isZero();
+        }
+        finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void rejectsAZeroWindowAndANullMode() {
         FakeJvm jvm = new FakeJvm();
 

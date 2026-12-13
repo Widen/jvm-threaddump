@@ -106,7 +106,9 @@ public final class JvmThreadDump
      * values, host details, and thread list that {@link #generate()} prints.
      *
      * <p>The call blocks for the sample window. An interrupt during the window ends sampling early, leaves the
-     * thread's interrupt flag set, and returns the samples taken with a header that ends in {@code interrupted}.
+     * thread's interrupt flag set, and returns the samples taken with a header that ends in {@code interrupted}. A
+     * thread that is already interrupted skips the window and gets a profile with no samples, also marked
+     * {@code interrupted}.
      *
      * @throws NullPointerException if the mode is null
      * @throws IllegalStateException if the sample window is zero, which leaves no time to sample
@@ -192,8 +194,8 @@ public final class JvmThreadDump
         /**
          * Sets package prefixes of server and pool libraries, such as {@code org.quartz.}, that the Stack Pile-up
          * check and {@link JvmThreadDump#profile(ProfileMode)} treat like the ones they already know: a waiting thread
-         * whose stack holds only frames of the JDK and of these libraries is idle, and both leave it out. A prefix matches every class whose name starts
-         * with it, so end it with a dot. The default is an empty list.
+         * whose stack holds only frames of the JDK and of these libraries is idle, and both leave it out. A prefix
+         * matches every class whose name starts with it, so end it with a dot. The default is an empty list.
          *
          * @throws NullPointerException if the list is null
          */

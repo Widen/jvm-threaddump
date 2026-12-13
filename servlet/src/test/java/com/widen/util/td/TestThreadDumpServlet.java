@@ -165,6 +165,26 @@ public class TestThreadDumpServlet
     }
 
     @Test
+    void answers429ToAProfileWhileAnotherRunsButStillServesDumps() throws Exception {
+        ThreadDumpServlet servlet = new ThreadDumpServlet(zeroWindowDump());
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        ByteArrayOutputStream written = respondInto(response);
+
+        ThreadDumpServlet.PROFILES.acquire();
+        try {
+            servlet.doGet(requestWith("1", null, null, "cpu"), response);
+
+            assertThat(get(servlet, "0", null)).contains("Thread Count: ");
+        }
+        finally {
+            ThreadDumpServlet.PROFILES.release();
+        }
+        verify(response).setStatus(429);
+        assertThat(new String(written.toByteArray(), StandardCharsets.UTF_8))
+                .isEqualTo("a profile is already running; try again when it ends");
+    }
+
+    @Test
     void servesTheRequestedDump() throws Exception {
         ThreadDumpServlet servlet = new ThreadDumpServlet(JvmThreadDump.builder().build());
 

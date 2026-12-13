@@ -413,6 +413,12 @@ every thread for about a millisecond on a JVM with a few hundred threads. The
 sampler pauses 20 ms after each tick, so a 5-second profile takes at most 250
 safepoints, and fewer when each dump takes long. A profile ignores `group`.
 
+The servlet runs one profile at a time in the JVM, because two profiles would
+count each other's sampling threads and double the safepoints. A profile request
+that arrives while another runs gets status 429 with the body
+`a profile is already running; try again when it ends`. Dumps have no such
+limit.
+
 ## The frame filter
 
 Most frames in a stack are plumbing. The thread list hides them, so the

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
 import javax.servlet.ServletException;
@@ -18,13 +19,21 @@ import javax.servlet.http.HttpServletResponse;
  * {@code frames=all} prints every frame, and {@code group} ({@code same-stack}, {@code neighbors}, or {@code none})
  * sets the {@link ThreadGrouping}. {@code profile} ({@code cpu} or {@code wall}) serves
  * {@link JvmThreadDump#profile(ProfileMode)} in place of the dump, with a window of 1 to 30 seconds that defaults to
- * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation.
+ * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation. The JVM runs
+ * one profile at a time, so a profile request that arrives while another runs gets status 429.
  */
 public class ThreadDumpServlet extends HttpServlet
 {
     private static final int MAX_WINDOW_SECONDS = 30;
     private static final String DEFAULT_PROFILE_WINDOW_SECONDS = "5";
     private static final Pattern WINDOW_SECONDS = Pattern.compile("\\d{1,2}");
+    private static final int SC_TOO_MANY_REQUESTS = 429;
+
+    /**
+     * One profile at a time in the whole JVM, across every servlet instance: concurrent profiles would count each
+     * other's sampling threads and add up their safepoints.
+     */
+    static final Semaphore PROFILES = new Semaphore(1);
 
     private final JvmThreadDump dump;
 
@@ -60,7 +69,20 @@ public class ThreadDumpServlet extends HttpServlet
             respond(resp, e.getMessage());
             return;
         }
-        respond(resp, mode == null ? requested.generate() : requested.profile(mode));
+        if (mode == null) {
+            respond(resp, requested.generate());
+            return;
+        }
+        if (!PROFILES.tryAcquire()) {
+            resp.setStatus(SC_TOO_MANY_REQUESTS);
+            respond(resp, "a profile is already running; try again when it ends");
+            return;
+        }
+        try {
+            respond(resp, requested.profile(mode));
+        } finally {
+            PROFILES.release();
+        }
     }
 
     private static void respond(HttpServletResponse resp, String text) throws IOException {

@@ -581,82 +581,10 @@ This output is trimmed. It leaves out three `CodeHeap` pools, five of the nine
 threads, and most of the `Test worker` stack, which the lone `...` stands for.
 The hidden-frame count is the real one.
 
-## Build
+## Build and release
 
-Install the tools, then run the tests on Java 17 and Java 8:
-
-```sh
-mise install
-./gradlew check
-```
-
-`mise.toml` installs Java 21, which runs Gradle, and Corretto 8, which it
-exposes to Gradle through the `JDK8` variable. The build compiles with a Java
-17 toolchain and `--release 8`, so the JARs run on Java 8 and later. `test`
-runs the tests on Java 17, and `testOnJava8` runs them on Java 8. Gradle
-downloads a missing JDK.
-
-Dependencies resolve from Maven Central, so building and testing need no
-credentials. The version lives in `gradle.properties`.
-
-`./gradlew publishToMavenLocal` installs both artifacts, with their sources and
-Javadoc JARs, in `~/.m2/repository`. It signs them when the signing properties
-in the next section are set, and requires them for a version without
-`-SNAPSHOT`.
-
-## Release
-
-A maintainer releases to Maven Central by hand through the
-[Central Portal](https://central.sonatype.com/), under the verified `com.widen`
-namespace. The upload needs four Gradle project properties: the Portal user
-token as `mavenCentralUsername` and `mavenCentralPassword`, and the
-ASCII-armored signing key and its passphrase as `signingInMemoryKey` and
-`signingInMemoryKeyPassword`.
-
-Widen keeps the token and the key in 1Password. drydock's `maven-central`
-profile reads them for each release and passes them to Gradle, so they never
-reach a file; see its
-[docs](https://github.com/Widen/dam-drydock-plugin/blob/main/docs/maven-central.md).
-Set it up once:
-
-```sh
-drydock profiles enable maven-central
-drydock update
-```
-
-Release a version:
-
-1. In a pull request, set `version` in `gradle.properties` to the release
-   version, such as `3.0.0`, and merge it.
-2. Tag the merge commit and push the tag. Then open the pull request that sets
-   `version` to the next `-SNAPSHOT` version, so `master` holds a release
-   version only briefly and nothing merged later joins the release.
-
-   ```sh
-   git fetch origin
-   git tag v3.0.0 origin/master
-   git push origin v3.0.0
-   ```
-
-3. Check out the tag, run the tests, and upload both artifacts as one
-   deployment. `maven-central-publish` runs `./gradlew publishToMavenCentral`
-   with the four properties set; without the profile, set them yourself, for
-   example as `ORG_GRADLE_PROJECT_` environment variables, and run that task
-   directly.
-
-   ```sh
-   git checkout v3.0.0
-   ./gradlew check
-   maven-central-publish
-   ```
-
-4. Open [Deployments](https://central.sonatype.com/publishing/deployments) on
-   the Central Portal. When the deployment shows `VALIDATED`, select
-   **Publish**. Central makes the artifacts available 10 to 30 minutes later.
-   If validation fails, the deployment lists its errors. Select **Drop**, merge
-   a fix, move the tag to the fixed commit with `git tag -f` and
-   `git push --force origin v3.0.0`, and upload again. Central has published
-   nothing yet, so the version is still free.
+To build the library or release a version, see
+[Build and release](docs/build-and-release.md).
 
 ## License
 

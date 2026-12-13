@@ -144,19 +144,20 @@ public class TestThreadDumpServlet
         assertThat(ThreadDumpServlet.profileWindow(window)).isEqualTo(expected);
     }
 
-    @Test
-    void rejectsAZeroProfileWindow() {
-        assertThatThrownBy(() -> ThreadDumpServlet.profileWindow("0"))
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "31", "abc"})
+    void rejectsAProfileWindowOutsideOneToThirty(String window) {
+        assertThatThrownBy(() -> ThreadDumpServlet.profileWindow(window))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("profile needs a window of 1 to 30 seconds");
     }
 
     @Test
-    void servesAProfile() throws Exception {
+    void servesAProfileWhateverTheGroup() throws Exception {
         HttpServletResponse response = mock(HttpServletResponse.class);
         ByteArrayOutputStream written = respondInto(response);
 
-        new ThreadDumpServlet().doGet(requestWith("1", null, null, "wall"), response);
+        new ThreadDumpServlet().doGet(requestWith("1", null, "bogus", "wall"), response);
 
         assertThat(new String(written.toByteArray(), StandardCharsets.UTF_8))
                 .startsWith("profile: wall window=1.0s interval=20ms");

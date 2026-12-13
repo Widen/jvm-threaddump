@@ -48,9 +48,13 @@ public class ThreadDumpServlet extends HttpServlet
         JvmThreadDump requested;
         try {
             mode = parseProfile(req.getParameter("profile"));
-            String window = req.getParameter("window");
-            requested = forRequest(dump, mode == null ? window : profileWindow(window), req.getParameter("frames"),
-                    req.getParameter("group"));
+            if (mode == null) {
+                requested = forRequest(dump, req.getParameter("window"), req.getParameter("frames"),
+                        req.getParameter("group"));
+            } else {
+                requested = forRequest(dump, profileWindow(req.getParameter("window")), req.getParameter("frames"),
+                        null);
+            }
         } catch (IllegalArgumentException e) {
             resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             respond(resp, e.getMessage());
@@ -120,16 +124,19 @@ public class ThreadDumpServlet extends HttpServlet
 
     /**
      * @return {@code window} unchanged, or 5 seconds when it is null
-     * @throws IllegalArgumentException with the response text when the window is not allowed or is zero
+     * @throws IllegalArgumentException with the response text when the window is not 1 to 30 seconds
      */
     static String profileWindow(String window) {
         if (window == null) {
             return DEFAULT_PROFILE_WINDOW_SECONDS;
         }
-        if (parseWindowSeconds(window) == 0) {
-            throw new IllegalArgumentException("profile needs a window of 1 to " + MAX_WINDOW_SECONDS + " seconds");
+        if (WINDOW_SECONDS.matcher(window).matches()) {
+            int seconds = Integer.parseInt(window);
+            if (seconds >= 1 && seconds <= MAX_WINDOW_SECONDS) {
+                return window;
+            }
         }
-        return window;
+        throw new IllegalArgumentException("profile needs a window of 1 to " + MAX_WINDOW_SECONDS + " seconds");
     }
 
     private static ThreadGrouping parseGrouping(String group) {

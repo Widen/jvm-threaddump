@@ -57,6 +57,13 @@ final class FakeJvm implements JvmSources
     int pauses;
     /** When set, {@code pause} advances the clock by this much and throws {@link InterruptedException}. */
     Duration interruptPauseAfter;
+    /**
+     * The 1-based number of the pause that advances the clock by its duration and throws
+     * {@link InterruptedException}, or 0 for none.
+     */
+    int interruptAtPause;
+    /** Runs at the end of every pause that does not throw. */
+    Runnable onPause = () -> { };
 
     FakeJvm() {
         environment.put("HOSTNAME", "app-1");
@@ -295,6 +302,10 @@ final class FakeJvm implements JvmSources
             throw new InterruptedException();
         }
         nanoTime += duration.toNanos();
+        if (pauses == interruptAtPause) {
+            throw new InterruptedException();
+        }
+        onPause.run();
     }
 
     @Override

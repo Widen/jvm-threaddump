@@ -6,6 +6,8 @@ import java.lang.management.MemoryType;
 import java.lang.management.MemoryUsage;
 import java.lang.management.OperatingSystemMXBean;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -250,6 +252,21 @@ public class TestJvmSnapshot
         assertThat(snapshot.threads.get(0).windowAllocatedBytes).isEqualTo(-1);
         assertThat(snapshot.collectors.get(0).windowCount).isEqualTo(0);
         assertThat(snapshot.collectors.get(0).windowTimeMillis).isEqualTo(0);
+    }
+
+    @Test
+    void runsTheWindowActionInPlaceOfThePause() {
+        FakeJvm jvm = new FakeJvm();
+        List<Duration> windows = new ArrayList<>();
+
+        JvmSnapshot snapshot = JvmSnapshot.read(jvm, Duration.ofSeconds(1), window -> {
+            windows.add(window);
+            jvm.nanoTime += window.toNanos();
+        });
+
+        assertThat(windows).containsExactly(Duration.ofSeconds(1));
+        assertThat(jvm.pauses).isZero();
+        assertThat(snapshot.windowNanos).isEqualTo(1_000_000_000L);
     }
 
     @Test

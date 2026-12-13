@@ -19,8 +19,8 @@ import javax.servlet.http.HttpServletResponse;
  * {@code frames=all} prints every frame, and {@code group} ({@code same-stack}, {@code neighbors}, or {@code none})
  * sets the {@link ThreadGrouping}. {@code profile} ({@code cpu} or {@code wall}) serves
  * {@link JvmThreadDump#profile(ProfileMode)} in place of the dump, with a window of 1 to 30 seconds that defaults to
- * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation. The JVM runs
- * one profile at a time, so a profile request that arrives while another runs gets status 429.
+ * 5; {@code group} has no effect on a profile. A bad value gets status 400 and a plain-text explanation. The web
+ * application runs one profile at a time, so a profile request that arrives while another runs gets status 429.
  */
 public class ThreadDumpServlet extends HttpServlet
 {
@@ -30,8 +30,9 @@ public class ThreadDumpServlet extends HttpServlet
     private static final int SC_TOO_MANY_REQUESTS = 429;
 
     /**
-     * One profile at a time in the whole JVM, across every servlet instance: concurrent profiles would count each
-     * other's sampling threads and add up their safepoints.
+     * One profile at a time across every servlet instance this class's class loader holds, which is one web
+     * application when the jar sits in {@code WEB-INF/lib}: concurrent profiles would count each other's sampling
+     * threads and add up their safepoints. A permit is held only while sampling, not while the response is written.
      */
     static final Semaphore PROFILES = new Semaphore(1);
 
@@ -78,11 +79,13 @@ public class ThreadDumpServlet extends HttpServlet
             respond(resp, "a profile is already running; try again when it ends");
             return;
         }
+        String profile;
         try {
-            respond(resp, requested.profile(mode));
+            profile = requested.profile(mode);
         } finally {
             PROFILES.release();
         }
+        respond(resp, profile);
     }
 
     private static void respond(HttpServletResponse resp, String text) throws IOException {

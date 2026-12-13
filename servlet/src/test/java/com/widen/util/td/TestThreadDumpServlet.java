@@ -4,10 +4,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.servlet.ServletOutputStream;
 import javax.servlet.http.HttpServletRequest;
@@ -153,15 +156,26 @@ public class TestThreadDumpServlet
     }
 
     @Test
-    void servesAProfileWhateverTheGroup() throws Exception {
+    void servesAProfileWhateverTheGroupAndReleasesItsPermitBeforeWriting() throws Exception {
         HttpServletResponse response = mock(HttpServletResponse.class);
-        ByteArrayOutputStream written = respondInto(response);
+        ByteArrayOutputStream written = new ByteArrayOutputStream();
+        List<Integer> permitsWhileWriting = new ArrayList<>();
+        when(response.getOutputStream()).thenReturn(new ServletOutputStream()
+        {
+            @Override
+            public void write(int b) {
+                permitsWhileWriting.add(ThreadDumpServlet.PROFILES.availablePermits());
+                written.write(b);
+            }
+        });
 
         new ThreadDumpServlet().doGet(requestWith("1", null, "bogus", "wall"), response);
 
         assertThat(new String(written.toByteArray(), StandardCharsets.UTF_8))
                 .startsWith("profile: wall window=1.0s interval=20ms");
         verify(response).setContentType("text/plain; charset=UTF-8");
+        assertThat(permitsWhileWriting).containsOnly(1);
+        assertThat(ThreadDumpServlet.PROFILES.availablePermits()).isEqualTo(1);
     }
 
     @Test
@@ -170,7 +184,7 @@ public class TestThreadDumpServlet
         HttpServletResponse response = mock(HttpServletResponse.class);
         ByteArrayOutputStream written = respondInto(response);
 
-        ThreadDumpServlet.PROFILES.acquire();
+        assertThat(ThreadDumpServlet.PROFILES.tryAcquire(5, TimeUnit.SECONDS)).isTrue();
         try {
             servlet.doGet(requestWith("1", null, null, "cpu"), response);
 
